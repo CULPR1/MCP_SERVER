@@ -1,18 +1,14 @@
+import math
 
 
 def permutation(n: int, r: int) -> int:
-    value = 1
-    i = 0
-    while i < r:
-        value = value * (n - i)
-        i += 1
+    if r < 0 or r > n:
+        return 0
+    return math.perm(n, r)
 
-    return value
 
-def combination(n: int,r: int) -> int:
-    value = 1
-    i = 0
-    while i < r:
-        value = value * (n - i) /(i + 1)
-        i += 1
-    return value
+def combination(n: int, r: int) -> int:
+    # exact integer result (the old loop used '/' and returned a float)
+    if r < 0 or r > n:
+        return 0
+    return math.comb(n, r)

@@ -1,10 +1,10 @@
 from server import mcp
-import tools.calculate
-def main():
-    print("Hello from mcp-trial-2!")
+import tools.calculate  # noqa: F401  (registers the tool)
 
-import tools.calculate
+
+def main():
+    mcp.run()  # stdio transport; don't print() to stdout, it would corrupt the MCP messages
+
 
 if __name__ == "__main__":
     main()
-    mcp.run()
