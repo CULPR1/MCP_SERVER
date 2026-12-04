@@ -1,98 +1,124 @@
-from utils.buyer import choose_seller, addtoCart, listCart, totalCost, payment, clearCart, searchItem, checkBalance, addAccount, updateBalance
-from server import mcp 
+from server import mcp
+from utils.auth import require_session
+from utils.buyer import (choose_seller, addtoCart, listCart, totalCost, checkout,
+                         clearCart, searchItem, checkBalance, updateBalance)
+
+
+def _buyer(session_token: str) -> str:
+    return require_session(session_token, "buyer")
+
+
+# --- Browsing: no login needed -------------------------------------------------
+
+@mcp.tool(
+    name="search",
+    description="Browses the shop. With no item name it lists everything in stock; with an item name "
+                "(partial names work) it lists matching items with seller, price and stock.",
+)
+def search(itemname: str | None = None):
+    return searchItem(itemname)
 
 
 @mcp.tool(
-    name = "ch_seller",
-    description = ''' when the buyer wants to buy an item and the list of items with who the sellers are are displayed,
-     this will list all the possible sellers and allow the buyer to choose whose product to add to their cart"
-
-'''
+    name="ch_seller",
+    description="For one item, lists every seller who has it in stock with their price and stock, "
+                "so the buyer can choose whose product to add to the cart.",
 )
-def ch_seller(itemname : str):
+def ch_seller(itemname: str):
     return choose_seller(itemname)
 
 
-@mcp.tool(
-    name = "add_Cart",
-    description = " when the name of item , seller from whom the product is being chosen and how many units of item required are mentioned, this tool will add the item and details to the buyer's cart"
-)
-def add_Cart(buyer_name : str, itemname : str, itemnumber : int, sellername : str):
-    return addtoCart(buyer_name,itemname,itemnumber,sellername)
-
+# --- Cart and payment: need the session_token from user_login ------------------
 
 @mcp.tool(
-    name = "list_cart",
-    description = "It lists all the items and units of items in a buyer's cart to allow them to decide if to continue with payment or edit their cart, requires the buyer's name"
+    name="add_Cart",
+    description="Adds units of an item from a chosen seller to the logged-in buyer's cart. "
+                "Fails if the seller doesn't have enough stock. Needs the session_token.",
 )
-def list_cart(buyername :  str):
-    return listCart(buyername)
+def add_Cart(session_token: str, itemname: str, itemnumber: int, sellername: str):
+    try:
+        return addtoCart(_buyer(session_token), itemname, itemnumber, sellername)
+    except PermissionError as e:
+        return f"Error: {e}"
 
 
 @mcp.tool(
-    name = "total_cost",
-    description = "It gives the total amount that the buyer needs to pay to get all the items in the cart when requested"
+    name="list_cart",
+    description="Lists the items, quantities and prices in the logged-in buyer's cart. Needs the session_token.",
 )
-def total_cost(buyername : str):
-    return totalCost(buyername)
+def list_cart(session_token: str):
+    try:
+        return listCart(_buyer(session_token))
+    except PermissionError as e:
+        return f"Error: {e}"
 
 
 @mcp.tool(
-    name = "pay_with_account",
-    description = "When the buyer with account decides to pay for all the items in his shopping cart, the tool will procedd to use the buyer's name , total cost  and the balance of the buyer's account and complete the transaction, editing stock and so on."
+    name="total_cost",
+    description="Returns the total the logged-in buyer would pay for everything in the cart. Needs the session_token.",
 )
-def pay_with_account(buyername : str, payment_amount : float, totalcost : float):
-    balance_amount = checkBalance(buyername)
-    totalC = totalCost(buyername)
-    if balance_amount >= totalC:
-
-        res_3, shopping_receipt = payment(buyername, balance_amount, totalC)
-        res_9 = updateBalance(buyername,(- totalC))
-        return res_3,shopping_receipt,res_9
+def total_cost(session_token: str):
+    try:
+        return totalCost(_buyer(session_token))
+    except PermissionError as e:
+        return f"Error: {e}"
 
 
 @mcp.tool(
-    name = "pay_without_account",
-    description = "When the buyer decides to pay for all the items in his shopping cart, the tool will procedd to use the buyer's name , total cost  and the amount of money the buyer is willing to pay and complete the transaction, editing stock and so on."
+    name="pay_with_account",
+    description="Pays for the whole cart from the logged-in buyer's balance account. The store works out the total itself. "
+                "Either everything goes through (money and stock taken, receipt returned) or nothing is charged. "
+                "Needs the session_token.",
 )
-def pay_without_account(buyername : str, payment_amount : float, totalcost : float):
-    return payment(buyername, payment_amount, totalcost)
-
-@mcp.tool(
-    name = "clear",
-    description = "It allows the buyer to clear his entire inventory or particular item from inventory as need be"
-)
-def clear(buyer_name : str, itemname : str |None = None):
-    return clearCart(buyer_name,itemname)
+def pay_with_account(session_token: str):
+    try:
+        return checkout(_buyer(session_token), use_account=True)
+    except PermissionError as e:
+        return f"Error: {e}"
 
 
 @mcp.tool(
-    name = "search",
-    description = "allows the buyer to look for a specific item or browse the shop generally based on the situation"
+    name="pay_without_account",
+    description="Pays for the whole cart with a direct payment. payment_amount must be at least the cart total; "
+                "change is returned. Either everything goes through or nothing does. Needs the session_token.",
 )
-def search(itemname : str | None = None):
-    if itemname == None: 
-        return searchItem(None)
-    else :
-        return searchItem(itemname)
-
-
-
+def pay_without_account(session_token: str, payment_amount: float):
+    try:
+        return checkout(_buyer(session_token), use_account=False, payment_amount=payment_amount)
+    except PermissionError as e:
+        return f"Error: {e}"
 
 
 @mcp.tool(
-    name = "check_balance",
-    description = " if buyer has a balance account, this will show the balance amount that the buyer has and can be used to verify if transactions are possible."
-
+    name="clear",
+    description="Empties the logged-in buyer's cart, or removes just one item if an item name is given. Needs the session_token.",
 )
-def check_balance(buyername : str):
-    return checkBalance(buyername)
-
+def clear(session_token: str, itemname: str | None = None):
+    try:
+        return clearCart(_buyer(session_token), itemname)
+    except PermissionError as e:
+        return f"Error: {e}"
 
 
 @mcp.tool(
-    name = "edit_balance",
-    description = "when the buyer wants to add or remove some money from the account, this tool is called, if buyer wants to add the the amount_add should be positive and when removing some amount amount_add is negative"
+    name="check_balance",
+    description="Shows the logged-in buyer's account balance. Needs the session_token.",
 )
-def add_balance(buyername : str, amount_add : float):
-    return updateBalance(buyername,amount_add) 
+def check_balance(session_token: str):
+    try:
+        bal = checkBalance(_buyer(session_token))
+    except PermissionError as e:
+        return f"Error: {e}"
+    return "You don't have a balance account." if bal is None else bal
+
+
+@mcp.tool(
+    name="edit_balance",
+    description="Adds money to (positive amount_add) or withdraws money from (negative amount_add) the logged-in "
+                "buyer's balance account. Can't withdraw more than the balance. Needs the session_token.",
+)
+def add_balance(session_token: str, amount_add: float):
+    try:
+        return updateBalance(_buyer(session_token), amount_add)
+    except PermissionError as e:
+        return f"Error: {e}"

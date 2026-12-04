@@ -1,10 +1,10 @@
-# main.py
 from server import mcp
-from tools.seller_functions import (add_to_inventory, remove_from_inventory, update_item, searchInv)
+import tools.seller_functions  # noqa: F401  (registers the tools)
+
 
 def main():
-    print(" Starting SUPER-STORE servers ...")
-    mcp.run()
+    mcp.run()  # stdio transport; never print() to stdout here, it would corrupt the MCP messages
+
 
 if __name__ == "__main__":
     main()

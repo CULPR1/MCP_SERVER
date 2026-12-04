@@ -1,7 +1,7 @@
 [project]
 name = "buyer"
 version = "0.1.0"
-description = "Add your description here"
+description = "MCP store: buyer, seller and user servers for Claude Desktop"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = ["mcp[cli]>=1.9,<2", "pymongo>=4"]

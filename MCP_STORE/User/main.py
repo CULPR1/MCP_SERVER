@@ -1,10 +1,10 @@
-# main.py
 from server import mcp
-from tools.user_functions import user_login
+import tools.user_functions  # noqa: F401  (registers the tools)
+
 
 def main():
-    print(" Starting SUPER-STORE servers ...")
-    mcp.run()
+    mcp.run()  # stdio transport: Claude Desktop starts this process and talks to it over stdin/stdout
+
 
 if __name__ == "__main__":
     main()

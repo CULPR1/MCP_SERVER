@@ -1,9 +1,10 @@
 from server import mcp
-from tools.functions import ch_seller, add_Cart, list_cart, total_cost, pay_with_account, pay_without_account , clear, search
+import tools.functions  # noqa: F401  (registers the tools)
+
+
 def main():
-    print("Hello from buyer!")
+    mcp.run()  # stdio transport; never print() to stdout here, it would corrupt the MCP messages
 
 
 if __name__ == "__main__":
     main()
-    mcp.run()

@@ -1,49 +1,49 @@
-from config.init import inv
-def dict_inv (itemname : str,itemnumber : int,itemprice : float,seller_name: str):
+from config.init import inv, normalize
+
+
+def dict_inv(itemname: str, itemnumber: int, itemprice: float, seller_name: str):
     return {
-        "Item name" :itemname,
-        "Number" :itemnumber,
-        "Price" :itemprice,
-        "seller_name" :seller_name
+        "Item name": normalize(itemname),
+        "Number": itemnumber,
+        "Price": round(itemprice, 2),
+        "seller_name": seller_name,
     }
 
-def addItem(itemname : str,itemnumber : int,itemprice : float,seller_name: str):
-    res_1 = inv.insert_one(dict_inv(itemname.lower(),itemnumber,itemprice,seller_name))
-    if res_1.inserted_id:
-        return "Item added"
-    else:
-        return "Item was not added"
+
+def addItem(itemname: str, itemnumber: int, itemprice: float, seller_name: str):
+    # One row per (item, seller): adding stock you already sell tops it up
+    # instead of creating a duplicate row.
+    result = inv.update_one(
+        {"Item name": normalize(itemname), "seller_name": seller_name},
+        {"$inc": {"Number": itemnumber}, "$set": {"Price": round(itemprice, 2)}},
+        upsert=True,
+    )
+    if result.upserted_id is not None:
+        return f"Added {itemnumber} x {normalize(itemname)} at {round(itemprice, 2)} each."
+    return f"Added {itemnumber} more {normalize(itemname)} to existing stock; price set to {round(itemprice, 2)}."
 
 
-def removeItem(itemname : str ,seller_name: str ):
-    result = inv.delete_one({"Item name":itemname.lower(), "seller_name" :seller_name})
+def removeItem(itemname: str, seller_name: str):
+    result = inv.delete_one({"Item name": normalize(itemname), "seller_name": seller_name})
     if result.deleted_count == 1:
-        return "Item deleted"
-    else:
-        return "No item matched the filter criteria (nothing was deleted)"
+        return "Item deleted."
+    return "You don't have that item in your inventory (nothing was deleted)."
 
-def updateItem(itemname :str ,new_number : int,new_price : float,seller_name : str):
-        old_price = 0.0
-        old_number = 0
-        k = list(inv.find({"Item name" : itemname.lower(), "seller_name" :seller_name}))
-        for i in k:
-            old_price = i["Price"]
-            old_number = i["Number"]
-        result = inv.update_one({"Item name" : itemname.lower(), "seller_name" : seller_name},{"$set":{"Number" : new_number, "Price" : new_price}} )
-        if result.matched_count > 0:
-            if result.modified_count > 0:
-                return "Item was updated successfully."
-            else:
-                return "Item matched but wasn't modified (no changes needed)."
-        else:
-            return "No item of that name was in inventory."
-    
-    #{"item name" : itemname, "old_price" : old_price, "old_number": old_number, "new_number" : new_number , "new_price" : new_price , "seller" : seller_name}
 
-def searchInventory(seller_name : str,item_name : str | None = None):
-    if item_name is None:
-        items = list(inv.find({"seller_name" : seller_name},{"_id" : 0}))
-        return items
-    else :
-        items = list(inv.find({"Item name" : item_name.lower() ,"seller_name" : seller_name},{"_id" : 0}))
-        return items
+def updateItem(itemname: str, new_number: int, new_price: float, seller_name: str):
+    result = inv.update_one(
+        {"Item name": normalize(itemname), "seller_name": seller_name},
+        {"$set": {"Number": new_number, "Price": round(new_price, 2)}},
+    )
+    if result.matched_count == 0:
+        return "You don't have that item in your inventory."
+    if result.modified_count == 0:
+        return "Item already had those values (no change needed)."
+    return "Item updated."
+
+
+def searchInventory(seller_name: str, item_name: str | None = None):
+    query = {"seller_name": seller_name}
+    if item_name:
+        query["Item name"] = normalize(item_name)
+    return list(inv.find(query, {"_id": 0}))

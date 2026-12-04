@@ -1,2 +1,2 @@
 from mcp.server.fastmcp import FastMCP
-mcp = FastMCP("SELLER")
+mcp = FastMCP("USER")

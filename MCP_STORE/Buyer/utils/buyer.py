@@ -1,190 +1,150 @@
-from config.init import inv,cart, client, money
-from pymongo.errors import PyMongoError
+import re
+from datetime import datetime, timezone
 
-def dict_cart(buyername : str,itemname: str,number : int,unit_price : float,total_price: float,seller_name : str):
+from config.init import inv, cart, money, orders, normalize
+
+
+def dict_cart(buyername: str, itemname: str, number: int, unit_price: float, seller_name: str):
     return {
-        "buyer_name" : buyername,
-        "Item Name" : itemname,
-        "Number" : number,
-        "cost" : unit_price,
-        "Total cost" : total_price,
-        "seller name" : seller_name
-
+        "buyer_name": buyername,
+        "Item Name": itemname,
+        "Number": number,
+        "cost": unit_price,
+        "Total cost": round(unit_price * number, 2),
+        "seller name": seller_name,
     }
 
 
-def choose_seller (itemname : str):
-    sellers_list = list(inv.find({"Item name" : itemname.lower()}))
-    itemsellers_name = []
-    for i in sellers_list:
-        itemsellers_name.append(i["seller_name"])
-    return itemsellers_name
+def choose_seller(itemname: str):
+    rows = inv.find({"Item name": normalize(itemname), "Number": {"$gt": 0}}, {"_id": 0})
+    return [{"seller": r["seller_name"], "price": r["Price"], "in_stock": r["Number"]} for r in rows]
 
 
+def addtoCart(buyername: str, itemname: str, itemnumber: int, sellername: str):
+    if itemnumber <= 0:
+        return "Quantity must be positive."
+    item = normalize(itemname)
+    stock = inv.find_one({"Item name": item, "seller_name": sellername})
+    if stock is None:
+        return f"{sellername} does not sell {item}."
 
+    existing = cart.find_one({"buyer_name": buyername, "Item Name": item, "seller name": sellername})
+    already = existing["Number"] if existing else 0
+    if already + itemnumber > stock["Number"]:
+        return f"{sellername} only has {stock['Number']} {item} in stock (you already have {already} in your cart)."
 
-def addtoCart (buyername : str,itemname : str, itemnumber : int, sellername : str):
-    for i in list(inv.find({"Item name" : itemname, "seller_name" : sellername})):   
-        if itemnumber <= i["Number"]:
-            result = cart.insert_one(dict_cart(buyername,itemname,itemnumber,i["Price"],(i["Price"] * itemnumber),sellername))
-            if result.inserted_id:
-                return "Item added to cart"
-            else:
-                return "Item not added to cart"
-
-        elif itemnumber > i["Number"]:
-            return "seller does not have that many items in stock"
-
-
-
-def listCart(buyername : str):
-    items = list(cart.find({"buyer_name" : buyername},{"_id" : 0}))
-    return items 
-
-
-
-
-def totalCost(buyername : str):
-    b = 0
-    for i in cart.find({"buyer_name": buyername}):
-        b = b + i["Total cost"]
-    return b
-
-
-def payment(buyername: str, payment_amount: float, totalcost: float):
-    try:
-        # Remove transaction blocks
-        if payment_amount < totalcost:
-            raise ValueError("Insufficient funds")
-
-        cart_items = list(cart.find({"buyer_name": buyername}, {"_id": 0}))
-        
-        if not cart_items:
-            raise ValueError("Cart is empty")
-
-        for item in cart_items:
-            inv.update_one(
-                {"Item name": item["Item Name"], "seller_name": item["seller name"]},
-                {"$inc": {"Number": -item["Number"]}}
-            )
-        
-        cart.delete_many({"buyer_name": buyername})
-        
-        return "Payment completed", cart_items
-
-    except Exception as e:
-        return f"Payment failed: {str(e)}", []
-
-
-# def payment(buyername: str, payment_amount: float, totalcost: float):
-#       # Typically initialized elsewhere
-#     try:
-#         with client.start_session() as session:
-#             with session.start_transaction():
-#                 # 1. Check sufficient funds (pre-transaction validation)
-#                 if payment_amount < totalcost:
-#                     raise ValueError("Insufficient funds")
-
-#                 # 2. Get cart items (within transaction)
-#                 cart_items = list(cart.find(
-#                     {"buyer_name": buyername}, 
-#                     {"_id": 0},
-#                     session=session  # Added: Ensures consistent read
-#                 ))
-                
-#                 if not cart_items:
-#                     raise ValueError("Cart is empty")
-
-#                 # 3. Update inventory (atomic updates)
-#                 for item in cart_items:
-#                     inv.update_one(
-#                         {"Item name": item["Item name"], "seller_name": item["seller name"]},
-#                         {"$inc": {"Number": -item["Number"]}},
-#                         session=session  # Added: Part of transaction
-#                     )
-                
-#                 # 4. Delete cart items (atomic operation)
-#                 cart.delete_many(
-#                     {"buyer_name": buyername},
-#                     session=session  # Added: Part of transaction
-#                 )
-                
-#                 # Transaction will commit automatically here if no exceptions
-#                 return "Payment completed", cart_items
-
-    # except ValueError as e:
-    #     # Business logic errors (don't retry these)
-    #     return f"Payment failed: {str(e)}", []
-    # except PyMongoError as e:
-    #     # Database errors (might want to retry)
-    #     return f"Payment failed due to database error: {str(e)}", []
-    # except Exception as e:
-    #     # Catch-all for other exceptions
-    #     return f"Unexpected payment error: {str(e)}", []
-
-
-
-def clearCart(buyer_name : str, itemname : str | None = None):
-    if itemname is None:
-        try:
-            result = cart.delete_many({"buyer_name": buyer_name})
-            return f"Deleted {result.deleted_count} items from cart"
-        except Exception as e:
-            return f"Delete failed: {str(e)}"
+    if existing:  # same item from same seller: increase the quantity instead of adding a second line
+        new_number = already + itemnumber
+        cart.update_one({"_id": existing["_id"]},
+                        {"$set": {"Number": new_number, "Total cost": round(existing["cost"] * new_number, 2)}})
     else:
-        try:
-            result = cart.delete_one({"buyer_name": buyer_name, "Item Name" : itemname})
-            return f"Deleted {result.deleted_count} items from cart"
-        except Exception as e:
-            return f"Delete failed: {str(e)}"
+        cart.insert_one(dict_cart(buyername, item, itemnumber, stock["Price"], sellername))
+    return f"Added {itemnumber} {item} from {sellername} to your cart."
 
 
+def listCart(buyername: str):
+    return list(cart.find({"buyer_name": buyername}, {"_id": 0, "buyer_name": 0}))
 
-def searchItem(itemname : str |None = None):
-    if itemname is None:
-        item_list = list(inv.find({},{"_id" : 0}))
-        i = []
-        for j in item_list:
-            i.append(j)
 
-        return i
+def totalCost(buyername: str) -> float:
+    return round(sum(i["Total cost"] for i in cart.find({"buyer_name": buyername})), 2)
+
+
+def checkout(buyername: str, use_account: bool, payment_amount: float | None = None):
+    """Pay for the whole cart.
+
+    Every step is a single-document atomic update with a condition, and if any
+    step fails the earlier steps are undone, so the store never ends up with
+    money taken but no stock removed, or stock removed but no payment:
+      1. take the money: balance only drops if balance >= total
+      2. take the stock: each item only drops if stock >= quantity (no overselling,
+         even if two buyers check out the last unit at the same moment)
+      3. on any failure, put back the stock already taken and refund the money
+    (Full multi-document transactions would need MongoDB running as a replica set.)
+    """
+    items = list(cart.find({"buyer_name": buyername}))
+    if not items:
+        return {"ok": False, "message": "Your cart is empty."}
+    total = round(sum(i["Total cost"] for i in items), 2)
+
+    if use_account:
+        charged = money.update_one({"Buyer_name": buyername, "balance": {"$gte": total}},
+                                   {"$inc": {"balance": -total}})
+        if charged.modified_count == 0:
+            have = checkBalance(buyername)
+            if have is None:
+                return {"ok": False, "message": "You don't have a balance account."}
+            return {"ok": False, "message": f"Not enough balance: total is {total}, you have {have}."}
     else:
-        item_list = list(inv.find({"Item name" : itemname},{"_id" : 0}))
-        i = []
-        for j in item_list:
-            i.append(j)
+        if payment_amount is None or payment_amount < total:
+            return {"ok": False, "message": f"Total is {total}; the payment amount must be at least that."}
 
-        return i
+    taken = []
+    for item in items:
+        res = inv.update_one(
+            {"Item name": item["Item Name"], "seller_name": item["seller name"], "Number": {"$gte": item["Number"]}},
+            {"$inc": {"Number": -item["Number"]}},
+        )
+        if res.modified_count == 0:
+            for t in taken:  # undo the stock already taken
+                inv.update_one({"Item name": t["Item Name"], "seller_name": t["seller name"]},
+                               {"$inc": {"Number": t["Number"]}})
+            if use_account:
+                money.update_one({"Buyer_name": buyername}, {"$inc": {"balance": total}})  # refund
+            return {"ok": False,
+                    "message": f"{item['seller name']} no longer has {item['Number']} {item['Item Name']} in stock. "
+                               f"Nothing was charged; update your cart and try again."}
+        taken.append(item)
 
+    receipt_items = [{k: v for k, v in i.items() if k not in ("_id", "buyer_name")} for i in items]
+    order = orders.insert_one({
+        "buyer_name": buyername,
+        "items": receipt_items,
+        "total": total,
+        "paid_from": "account" if use_account else "direct",
+        "created_at": datetime.now(timezone.utc),
+    })
+    cart.delete_many({"_id": {"$in": [i["_id"] for i in items]}})  # only the lines we charged for
 
-def checkBalance(buyername : str):
-    for i in money.find({"Buyer_name" : buyername}):
-        j = i["balance"]
-
-    return j
-
-
-def updateBalance(buyername : str, amount_add : float):
-    result = money.update_one({"Buyer_name" : buyername},{"$inc": {"balance" : amount_add}})
-    if result.matched_count > 0:
-        if result.modified_count > 0:
-            return "Balance was updated successfully."
-        else:
-            return "No change to balance."
+    result = {"ok": True, "message": "Payment completed.", "order_id": str(order.inserted_id),
+              "items": receipt_items, "total": total}
+    if use_account:
+        result["balance_left"] = checkBalance(buyername)
     else:
-        return "No buyer of this user id had a balance account."
+        result["change"] = round(payment_amount - total, 2)
+    return result
 
 
-
-def addAccount(buyername: str, amount_add :float | None = None):
-    if amount_add is None:
-        result = money.insert_one({"Buyer_name" : buyername, "balance" : None})
-        return "balance account initialised"
-    else :
-        result = money.insert_one({"Buyer_name" : buyername, "balance" : amount_add})
-        if result.inserted_id :
-            return f"balance account added with {str(amount_add)}"
-        else:
-            return "balance account not initialised"
+def clearCart(buyer_name: str, itemname: str | None = None):
+    query = {"buyer_name": buyer_name}
+    if itemname:
+        query["Item Name"] = normalize(itemname)
+    result = cart.delete_many(query)
+    return f"Removed {result.deleted_count} line(s) from your cart."
 
 
+def searchItem(itemname: str | None = None):
+    query = {"Number": {"$gt": 0}}
+    if itemname:
+        query["Item name"] = {"$regex": re.escape(normalize(itemname))}  # partial match: 'app' finds 'apple'
+    return list(inv.find(query, {"_id": 0}))
+
+
+def checkBalance(buyername: str):
+    acct = money.find_one({"Buyer_name": buyername})
+    return None if acct is None or acct.get("balance") is None else round(acct["balance"], 2)
+
+
+def updateBalance(buyername: str, amount_add: float):
+    amount_add = round(amount_add, 2)
+    if amount_add == 0:
+        return "No change to balance."
+    query = {"Buyer_name": buyername}
+    if amount_add < 0:
+        query["balance"] = {"$gte": -amount_add}  # can't withdraw more than you have
+    result = money.update_one(query, {"$inc": {"balance": amount_add}})
+    if result.modified_count == 1:
+        return f"Balance updated. New balance: {checkBalance(buyername)}"
+    if checkBalance(buyername) is None:
+        return "You don't have a balance account."
+    return f"Can't withdraw {-amount_add}: balance is only {checkBalance(buyername)}."
